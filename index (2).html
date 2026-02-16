@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Ejercicio 6 – Sistema Masa–Resorte</title>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+    body {
+        margin: 0;
+        font-family: "Segoe UI";
+        background: #1a1a1a;
+        color: white;
+        display: flex;
+        height: 100vh;
+    }
+    #left-panel {
+        width: 300px;
+        padding: 20px;
+        background: #1a1a1a;
+        border-right: 2px solid #333;
+    }
+    #right-panel {
+        flex-grow: 1;
+        padding: 20px;
+    }
+    .slider-container {
+        margin-bottom: 15px;
+    }
+    .slider-container label {
+        display: block;
+        margin-bottom: 5px;
+    }
+    input[type=range] {
+        width: 100%;
+    }
+    button {
+        width: 100%;
+        padding: 10px;
+        background: #333;
+        color: white;
+        border: none;
+        font-size: 15px;
+        font-weight: bold;
+        cursor: pointer;
+        margin-top: 20px;
+    }
+    button:hover {
+        background: #555;
+    }
+    #solucion {
+        width: 100%;
+        height: 250px;
+        background: #111;
+        color: white;
+        margin-top: 20px;
+        padding: 10px;
+        overflow-y: auto;
+        font-family: Consolas;
+        white-space: pre;
+    }
+</style>
+</head>
+
+<body>
+
+<!-- =======================================
+     PANEL IZQUIERDO
+======================================= -->
+<div id="left-panel">
+    <h2>Parámetros del modelo</h2>
+
+    <div class="slider-container">
+        <label>Masa m (kg): <span id="val_m"></span></label>
+        <input id="m" type="range" min="0.1" max="10" step="0.1" value="2">
+    </div>
+
+    <div class="slider-container">
+        <label>Constante k (N/m): <span id="val_k"></span></label>
+        <input id="k" type="range" min="0.1" max="50" step="0.1" value="20">
+    </div>
+
+    <div class="slider-container">
+        <label>x0 (m): <span id="val_x0"></span></label>
+        <input id="x0" type="range" min="-10" max="10" step="0.1" value="1">
+    </div>
+
+    <div class="slider-container">
+        <label>v0 (m/s): <span id="val_v0"></span></label>
+        <input id="v0" type="range" min="-10" max="10" step="0.1" value="0">
+    </div>
+
+    <div class="slider-container">
+        <label>Tiempo final (s): <span id="val_tf"></span></label>
+        <input id="tf" type="range" min="1" max="30" step="1" value="20">
+    </div>
+
+    <div class="slider-container">
+        <label>Paso h: <span id="val_h"></span></label>
+        <input id="h" type="range" min="0.001" max="1" step="0.001" value="0.05">
+    </div>
+
+    <button onclick="resolver()">Resolver modelo</button>
+</div>
+
+<!-- =======================================
+     PANEL DERECHO
+======================================= -->
+<div id="right-panel">
+    <canvas id="grafica" height="120"></canvas>
+
+    <div id="solucion"></div>
+</div>
+
+<script>
+/* =====================================================
+   ACTUALIZAR LABELS
+===================================================== */
+function actualizarLabels() {
+    document.getElementById("val_m").textContent = m.value;
+    document.getElementById("val_k").textContent = k.value;
+    document.getElementById("val_x0").textContent = x0.value;
+    document.getElementById("val_v0").textContent = v0.value;
+    document.getElementById("val_tf").textContent = tf.value;
+    document.getElementById("val_h").textContent = h.value;
+}
+
+document.querySelectorAll("input").forEach(s => {
+    s.addEventListener("input", actualizarLabels);
+});
+
+actualizarLabels();
+
+/* =====================================================
+   DERIVADAS
+===================================================== */
+function derivadas(x, v, m, k) {
+    return {
+        dxdt: v,
+        dvdt: -(k / m) * x
+    };
+}
+
+/* =====================================================
+   EULER–CROMER
+===================================================== */
+function eulerCromer(m, k, x0, v0, t_final, h) {
+    let t_vals = [];
+    let x_vals = [];
+
+    let x = x0;
+    let v = v0;
+
+    for (let t = 0; t <= t_final; t += h) {
+        t_vals.push(t);
+        x_vals.push(x);
+
+        let { dvdt } = derivadas(x, v, m, k);
+
+        v = v + h * dvdt;
+        x = x + h * v;
+    }
+
+    return { t_vals, x_vals };
+}
+
+/* =====================================================
+   RUNGE–KUTTA ORDEN 4
+===================================================== */
+function rk4(m, k, x0, v0, t_final, h) {
+    let t_vals = [];
+    let x_vals = [];
+
+    let x = x0;
+    let v = v0;
+
+    for (let t = 0; t <= t_final; t += h) {
+        t_vals.push(t);
+        x_vals.push(x);
+
+        let k1 = derivadas(x, v, m, k);
+        let k2 = derivadas(x + h*k1.dxdt/2, v + h*k1.dvdt/2, m, k);
+        let k3 = derivadas(x + h*k2.dxdt/2, v + h*k2.dvdt/2, m, k);
+        let k4 = derivadas(x + h*k3.dxdt, v + h*k3.dvdt, m, k);
+
+        x = x + (h/6)*(k1.dxdt + 2*k2.dxdt + 2*k3.dxdt + k4.dxdt);
+        v = v + (h/6)*(k1.dvdt + 2*k2.dvdt + 2*k3.dvdt + k4.dvdt);
+    }
+
+    return { t_vals, x_vals };
+}
+
+/* =====================================================
+   GRAFICAR
+===================================================== */
+let chart = null;
+
+function graficar(t_e, x_e, t_r, x_r) {
+    let ctx = document.getElementById("grafica");
+
+    if (chart) chart.destroy();
+
+    chart = new Chart(ctx, {
+        type: "line",
+        data: {
+            labels: t_e,
+            datasets: [
+                {
+                    label: "Euler–Cromer",
+                    data: x_e,
+                    borderColor: "cyan",
+                    borderWidth: 2
+                },
+                {
+                    label: "RK4",
+                    data: x_r,
+                    borderColor: "magenta",
+                    borderWidth: 2
+                }
+            ]
+        },
+        options: {
+            plugins: {
+                legend: { labels: { color: "white" } }
+            },
+            scales: {
+                x: { ticks: { color: "white" } },
+                y: { ticks: { color: "white" } }
+            }
+        }
+    });
+}
+
+/* =====================================================
+   FUNCIÓN PRINCIPAL
+===================================================== */
+function resolver() {
+    let m_val = parseFloat(m.value);
+    let k_val = parseFloat(k.value);
+    let x0_val = parseFloat(x0.value);
+    let v0_val = parseFloat(v0.value);
+    let tf_val = parseFloat(tf.value);
+    let h_val = parseFloat(h.value);
+
+    let e = eulerCromer(m_val, k_val, x0_val, v0_val, tf_val, h_val);
+    let r = rk4(m_val, k_val, x0_val, v0_val, tf_val, h_val);
+
+    graficar(e.t_vals, e.x_vals, r.t_vals, r.x_vals);
+
+    document.getElementById("solucion").textContent =
+`=============== SOLUCIÓN PASO POR PASO ===============
+
+1) Ecuación del sistema masa–resorte:
+       m·x'' = -k·x
+
+2) Forma de 1er orden:
+       dx/dt = v
+       dv/dt = -(k/m)x
+
+3) Parámetros usados:
+       m = ${m_val} kg
+       k = ${k_val} N/m
+       x(0) = ${x0_val} m
+       v(0) = ${v0_val} m/s
+       Tiempo final = ${tf_val}s
+       Paso h = ${h_val}
+
+------------ MÉTODO EULER–CROMER ------------
+   v(n+1) = v(n) + h·(-(k/m)x(n))
+   x(n+1) = x(n) + h·v(n+1)
+
+------------ MÉTODO RUNGE–KUTTA ORDEN 4 -----
+   k1 = f(x, v)
+   k2 = f(x + h*k1/2)
+   k3 = f(x + h*k2/2)
+   k4 = f(x + h*k3)
+
+   x(n+1) = x + (h/6)(k1 + 2k2 + 2k3 + k4)
+
+RK4 es más preciso porque promedia varias pendientes.
+
+Equipo:
+Pastrana Aguilar Alberto Elian,
+Rivera Andrade Jennifer,
+Ramos Arrieta Martin`;
+}
+
+resolver(); // Ejecuta al abrir
+</script>
+
+</body>
+</html>
